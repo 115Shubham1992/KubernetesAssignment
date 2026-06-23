@@ -7,11 +7,6 @@ metadata:
     tier: database
 data:
   init.sql: |
-    -- =========================================================================
-    -- Employee schema + seed data (20 records).
-    -- Mounted at /docker-entrypoint-initdb.d/init.sql and executed automatically
-    -- the FIRST time the data directory is empty.
-    -- =========================================================================
 
     CREATE TABLE IF NOT EXISTS employee (
         employee_id  BIGSERIAL    PRIMARY KEY,

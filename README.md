@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # NagpAssignment1 — Multi-Tier Kubernetes Deployment
 
 A two-tier system deployed on Kubernetes:
@@ -397,3 +398,6 @@ minikube ssh -- sudo rm -rf /mnt/data/postgres
 | GET    | `/actuator/health/liveness`  | Liveness probe target                | 200 / 503 |
 | GET    | `/actuator/health/readiness` | Readiness probe target               | 200 / 503 |
 | GET    | `/actuator/metrics`     | Spring Boot metrics                      | 200    |
+=======
+# KubernetesAssignment
+>>>>>>> 008c3adb1afe8d3606d85cc45b7fc097a3a0e839
