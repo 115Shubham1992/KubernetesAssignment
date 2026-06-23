@@ -1,0 +1,24 @@
+# Build artifacts
+build/
+.gradle/
+out/
+
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Project meta
+README.md
+HELP.md
+k8s/
+*.md

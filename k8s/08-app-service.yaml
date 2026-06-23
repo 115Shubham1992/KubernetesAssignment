@@ -1,0 +1,19 @@
+# Externally accessible service. NodePort works on Minikube, kind, and bare metal.
+# On a managed cloud cluster, change `type: NodePort` to `type: LoadBalancer`
+# (and remove the `nodePort` field) to get a public IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: employee-api
+  labels:
+    app: employee-api
+    tier: backend
+spec:
+  type: NodePort
+  ports:
+    - name: http
+      port: 80          # cluster-internal port
+      targetPort: 8080  # container port
+      nodePort: 30080   # external port on every node (range 30000-32767)
+  selector:
+    app: employee-api
