@@ -6,12 +6,9 @@ metadata:
     app: employee-api
     tier: backend
 data:
-  # Non-secret configuration consumed by Spring Boot via env vars
-  # (see application.properties: ${DB_HOST}, ${DB_PORT}, ${DB_NAME}).
   DB_HOST: postgres
   DB_PORT: "5432"
   DB_NAME: employeedb
   SPRING_PROFILES_ACTIVE: prod
-  # Hikari pool tuning can also be overridden here without rebuilding the jar.
   SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "10"
   SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "2"

@@ -16,7 +16,7 @@ services:
       - app-network
 
   app:
-    image: nagp-employee-api:v1
+    image: myapp:latest
     container_name: spring-app
     environment:
       DB_HOST: postgres-db

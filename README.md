@@ -6,7 +6,7 @@ A two-tier system deployed on Kubernetes:
 
 | Tier             | Technology                              | Exposure              |
 | ---------------- | --------------------------------------- | --------------------- |
-| Service API tier | Java 17 + Spring Boot 4.1.0 + HikariCP  | External (NodePort)   |
+| Service API tier | Java 17 + Spring Boot 4.1.0 + HikariCP  | External (ClusterIP)   |
 | Database tier    | PostgreSQL 16                           | Internal only (ClusterIP) |
 
 The API exposes `GET /getEmployee/{id}` which fetches a row from the `employee`
@@ -192,15 +192,15 @@ kubectl apply -f k8s/01-postgres-secret.yaml
 kubectl apply -f k8s/02-postgres-configmap.yaml
 kubectl apply -f k8s/03-postgres-pv-pvc.yaml
 kubectl apply -f k8s/04-postgres-service.yaml
-kubectl apply -f k8s/05-postgres-statefulset.yaml
+kubectl apply -f k8s/03-postgres-statefulset.yaml
 
 # Wait for the DB to be Ready before the app starts hitting it
 kubectl rollout status statefulset/postgres --timeout=180s
 
-kubectl apply -f k8s/06-app-configmap.yaml
-kubectl apply -f k8s/07-app-deployment.yaml
-kubectl apply -f k8s/08-app-service.yaml
-kubectl apply -f k8s/09-app-hpa.yaml
+kubectl apply -f k8s/01-app-configmap.yaml
+kubectl apply -f k8s/02-app-deployment.yaml
+kubectl apply -f k8s/03-app-service.yaml
+kubectl apply -f k8s/04-app-hpa.yaml
 
 kubectl rollout status deployment/employee-api --timeout=180s
 ```

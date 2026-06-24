@@ -1,4 +1,3 @@
-# Internal-only ClusterIP service. NOT exposed outside the cluster.
 apiVersion: v1
 kind: Service
 metadata:
@@ -8,6 +7,7 @@ metadata:
     tier: database
 spec:
   type: ClusterIP
+  clusterIP: None
   ports:
     - name: postgres
       port: 5432

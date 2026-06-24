@@ -6,15 +6,10 @@ metadata:
     app: employee-api
     tier: backend
 spec:
-  replicas: 2
+  replicas: 4
   selector:
     matchLabels:
       app: employee-api
-  # ---------------------------------------------------------------------------
-  # Rolling-update strategy: zero-downtime deploys.
-  # maxSurge: 1       -> may temporarily run 1 extra pod above replicas
-  # maxUnavailable: 0 -> never let pod count drop below desired during update
-  # ---------------------------------------------------------------------------
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -28,17 +23,14 @@ spec:
     spec:
       containers:
         - name: employee-api
-          # !! Replace <dockerhub-user> with your Docker Hub username before applying. !!
-          image: <dockerhub-user>/nagp-employee-api:v1
-          imagePullPolicy: IfNotPresent
+          image: shubham115/myapp:latest
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8080
-          # Non-secret config (DB_HOST, DB_PORT, DB_NAME, ...)
           envFrom:
             - configMapRef:
                 name: employee-api-config
-          # Map the postgres Secret keys to the env var names Spring Boot expects.
           env:
             - name: DB_USERNAME
               valueFrom:
@@ -50,9 +42,6 @@ spec:
                 secretKeyRef:
                   name: postgres-secret
                   key: POSTGRES_PASSWORD
-          # ---------------------------------------------------------------------
-          # Resources are REQUIRED for the HPA to compute CPU utilisation %.
-          # ---------------------------------------------------------------------
           resources:
             requests:
               cpu: "200m"
@@ -60,19 +49,13 @@ spec:
             limits:
               cpu: "500m"
               memory: "512Mi"
-          # ---------------------------------------------------------------------
-          # Self-healing probes (Spring Boot Actuator).
-          # - startupProbe gives the JVM time to boot before liveness kicks in.
-          # - readinessProbe removes the pod from the Service when DB is down.
-          # - livenessProbe restarts the container if it becomes unresponsive.
-          # ---------------------------------------------------------------------
           startupProbe:
             httpGet:
               path: /actuator/health
               port: http
             initialDelaySeconds: 10
             periodSeconds: 5
-            failureThreshold: 30   # ~150s for slow first start
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
