@@ -1,16 +1,13 @@
-
-
 # NagpAssignment1 — Multi-Tier Kubernetes Deployment
 
-A two-tier system deployed on Kubernetes:
+A two-tier microservice system deployed on Google Kubernetes Engine (GKE) with comprehensive CRUD operations:
 
 | Tier             | Technology                              | Exposure              |
 | ---------------- | --------------------------------------- | --------------------- |
-| Service API tier | Java 17 + Spring Boot 4.1.0 + HikariCP  | External (ClusterIP)   |
-| Database tier    | PostgreSQL 16                           | Internal only (ClusterIP) |
+| Service API tier | Java 17 + Spring Boot 4.1.0 + HikariCP | Internal (ClusterIP)  |
+| Database tier    | PostgreSQL 16 (Alpine)                  | Internal (Headless Service) |
 
-The API exposes `GET /getEmployee/{id}` which fetches a row from the `employee`
-table (20 seeded records) on the database tier.
+The API provides complete CRUD operations for employee management, with automatic database initialization containing 10 pre-seeded employee records.
 
 ---
 
@@ -18,220 +15,236 @@ table (20 seeded records) on the database tier.
 
 ```
                                   +-------------------------------+
-   client ──► NodePort :30080 ──► |  Service: employee-api (NP)   |
+   kubectl Ingress ─────────►     |  Service: employee-api (CIP)  |
                                   +---------------+---------------+
                                                   │
                                                   ▼
                                   +-------------------------------+
                                   |  Deployment: employee-api     |
-                                  |  replicas: 2 (HPA: 2..6)      |
+                                  |  replicas: 4 (HPA: 4..10)     |
                                   |  RollingUpdate, probes,       |
-                                  |  resources req/limit          |
+                                  |  resources: 200m/500m CPU     |
+                                  |             256Mi/512Mi RAM   |
                                   +---------------+---------------+
                                                   │ JDBC (HikariCP pool)
                                                   ▼
                                   +-------------------------------+
-                                  |  Service: postgres (ClusterIP)|
+                                  |  Service: postgres (Headless) |
                                   +---------------+---------------+
                                                   │
                                                   ▼
                                   +-------------------------------+
                                   |  StatefulSet: postgres        |
-                                  |  PVC -> PV (1Gi, hostPath)    |
-                                  |  initdb mounts ConfigMap      |
+                                  |  Resources: 250m/500m CPU     |
+                                  |             256Mi/512Mi RAM   |
+                                  |  PVC: 1Gi (standard-rwo)      |
+                                  |  Schema: employeedb           |
+                                  |  Auto-init via ConfigMap      |
                                   +-------------------------------+
 ```
 
 ---
 
-## Repository layout
+## Repository Layout
 
 ```
 .
-├── build.gradle                    # web, jpa, actuator, validation, postgres
-├── Dockerfile                      # multi-stage build (jdk -> jre)
+├── build.gradle                    # Dependencies: web, jpa, actuator, validation, postgres
+├── Dockerfile                      # Multi-stage build (JDK 17 → JRE)
 ├── .dockerignore
-├── verify.sh                       # local end-to-end smoke test (docker only)
-├── db/init.sql                     # schema + 20 employee rows (reference copy)
+├── docker-compose.yml              # Local development setup
+├── db/init.sql                     # Schema + 10 employee records (auto-loaded)
+├── plan-finopsImplementation.prompt.md  # FinOps optimization plan
 ├── k8s/
-│   ├── 01-postgres-secret.yaml
-│   ├── 02-postgres-configmap.yaml  # contains init.sql for first-time seeding
-│   ├── 03-postgres-pv-pvc.yaml     # 1Gi hostPath PV (Minikube/kind friendly)
-│   ├── 04-postgres-service.yaml    # ClusterIP, internal only
-│   ├── 05-postgres-statefulset.yaml
-│   ├── 06-app-configmap.yaml       # DB_HOST/DB_PORT/DB_NAME for Spring
-│   ├── 07-app-deployment.yaml      # RollingUpdate + probes + resources
-│   ├── 08-app-service.yaml         # NodePort 30080 (external)
-│   └── 09-app-hpa.yaml             # HPA 2..6 @ 50% CPU
+│   ├── app/
+│   │   ├── 01-app-configmap.yaml       # DB connection config (DB_HOST, DB_PORT, DB_NAME)
+│   │   ├── 02-app-deployment.yaml      # 4 replicas, RollingUpdate, probes, resources
+│   │   ├── 03-app-service.yaml         # ClusterIP (internal access)
+│   │   └── 04-app-hpa.yaml             # HPA: 4-10 replicas @ 50% CPU, 80% memory
+│   ├── db/
+│   │   ├── 01-postgres-secret.yaml     # Credentials (base64 encoded)
+│   │   ├── 02-postgres-configmap.yaml  # init.sql embedded + POSTGRES_DB
+│   │   ├── 03-postgres-statefulset.yaml # With resource limits + init.sql mount
+│   │   └── 04-postgres-service.yaml    # Headless service (clusterIP: None)
+│   └── ingress/                        # (Optional) Ingress configurations
 └── src/main/java/com/nagap/nagpassignment1/
     ├── NagpAssignment1Application.java
     └── employee/
-        ├── Employee.java                 # @Entity, @Pattern(name)
-        ├── EmployeeRepository.java       # JpaRepository
-        ├── EmployeeService.java          # @Transactional
-        ├── EmployeeController.java       # /getEmployee/{id}
-        ├── EmployeeNotFoundException.java
-        └── GlobalExceptionHandler.java   # @RestControllerAdvice
+        ├── Employee.java                 # @Entity with employeedb schema
+        ├── EmployeeRepository.java       # JpaRepository<Employee, Long>
+        ├── EmployeeService.java          # Business logic with @Transactional
+        ├── EmployeeController.java       # REST controller with CRUD endpoints
+        ├── EmployeeNotFoundException.java # Custom exception
+        └── GlobalExceptionHandler.java   # @RestControllerAdvice for error handling
 ```
 
 ---
 
 ## Prerequisites
 
-| Tool          | Tested version | Purpose                                  |
-| ------------- | -------------- | ---------------------------------------- |
-| JDK           | 17             | Build the Spring Boot jar                |
-| Docker        | 24+            | Build & push the container image         |
-| kubectl       | 1.28+          | Apply manifests                          |
-| Minikube/kind | latest         | Local Kubernetes cluster                 |
-| metrics-server| latest         | Required by HPA                          |
-
-> **JetBrains IDEA:** after pulling the project the first time, click the
-> elephant **"Reload Gradle Project"** icon in the Gradle tool window so the
-> IDE downloads `spring-boot-starter-web`, `…-data-jpa`, etc. Otherwise the
-> editor will show stale "cannot resolve symbol" errors even though the
-> command-line `./gradlew` build succeeds.
+| Tool          | Version | Purpose                                  |
+| ------------- | ------- | ---------------------------------------- |
+| JDK           | 17+     | Build the Spring Boot application       |
+| Gradle        | 8.10+   | Dependency management & build tool       |
+| Docker        | 24+     | Build & push container images            |
+| kubectl       | 1.28+   | Apply Kubernetes manifests               |
+| GKE           | latest  | Google Kubernetes Engine cluster         |
+| gcloud CLI    | latest  | Google Cloud SDK for cluster management  |
 
 ---
 
-## 1 — Build & test the Spring Boot app
+## Quick Start
 
-```bash
-./gradlew clean test bootJar
-ls build/libs/                        # NagpAssignment1-0.0.1-SNAPSHOT.jar (~53 MB)
-```
+### 1️⃣ Build the Application
 
-Tests use H2 (see [`src/test/resources/application.properties`](src/test/resources/application.properties))
-so they do not need a running PostgreSQL.
+Github Url: https://github.com/115Shubham1992/KubernetesAssignment 
 
 ---
 
-## 2 — Build & push the Docker image
+### 2️⃣ Docker Image Url
 
-Replace `<dockerhub-user>` everywhere with your Docker Hub username (e.g. `shubhamvijay`):
+Docker Image Url: https://hub.docker.com/repository/docker/shubham115/myapp/general
 
-```bash
-# Login once
-docker login
+---
 
-# Build (multi-stage, produces a small JRE-based runtime image)
-docker build -t <dockerhub-user>/nagp-employee-api:v1 .
-
-# (Optional) smoke-test locally against a throwaway Postgres
-docker run --rm -d --name pg-test \
-  -e POSTGRES_USER=employeeuser \
-  -e POSTGRES_PASSWORD=EmployeePass123 \
-  -e POSTGRES_DB=employeedb \
-  -v "$PWD/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
-  -p 5432:5432 postgres:16-alpine
-
-docker run --rm --network host \
-  -e DB_HOST=localhost -e DB_PORT=5432 -e DB_NAME=employeedb \
-  -e DB_USERNAME=employeeuser -e DB_PASSWORD=EmployeePass123 \
-  <dockerhub-user>/nagp-employee-api:v1
-# In another shell:  curl http://localhost:8080/getEmployee/5
-docker stop pg-test
-
-# Push
-docker push <dockerhub-user>/nagp-employee-api:v1
-```
-
-Then update the image reference in `k8s/07-app-deployment.yaml`:
-
-```yaml
-image: <dockerhub-user>/nagp-employee-api:v1
-```
-
-### 2.1 Quick smoke test (no Kubernetes required)
-
-A helper script [`verify.sh`](verify.sh) spins up a throwaway PostgreSQL on a
-private Docker network, starts the freshly-built image against it, hits every
-public endpoint (`/`, `/getEmployee/{id}`, both Actuator probes, the 404 path)
-and tears everything down. It writes the full transcript to `/tmp/verify.out`.
+### 3️⃣ Deploy to Google Kubernetes Engine (GKE)
 
 ```bash
-docker build -t nagp-employee-api:v1 .   # if not already built
-bash verify.sh
-cat /tmp/verify.out                       # full transcript
-```
+# Create GKE cluster
+gcloud container clusters create employee-cluster \
+  --zone=asia-south1-a \
+  --num-nodes=2 \
+  --machine-type=e2-standard-2 \
+  --logging=NONE \
+  --monitoring=NONE \
+  --addons=HttpLoadBalancing
 
-Expected lines in the transcript:
-
-```
-=== row count ===            count = 20
-=== /getEmployee/5 ===       {"name":"Vikram Singh", ...}
-=== /getEmployee/999 ===     HTTP 404
-=== /actuator/health/liveness  ===   {"status":"UP"}
-=== /actuator/health/readiness ===   {"status":"UP"}
+# Verify connection
+kubectl cluster-info
+kubectl get nodes
 ```
 
 ---
 
-## 3 — Deploy to Kubernetes
-
-### 3.1 Start the cluster + enable metrics-server (Minikube example)
+### 4️⃣ Apply Kubernetes Manifests
 
 ```bash
-minikube start --cpus=4 --memory=4096
-minikube addons enable metrics-server
-kubectl get apiservice v1beta1.metrics.k8s.io   # should show True
+kubectl apply -f k8s/db/
+kubectl get statefulset
+kubectl apply -f k8s/app/
+kubectl get deployment 
+kubectl apply -f k8s/ingress/
+kubectl get ingress
 ```
 
-### 3.2 Apply manifests in order
+---
 
-The files are numbered so a single command works:
-
-```bash
-kubectl apply -f k8s/
-```
-
-Or step-by-step (clearer for grading):
+### 5️⃣ Verify Deployment
 
 ```bash
-kubectl apply -f k8s/01-postgres-secret.yaml
-kubectl apply -f k8s/02-postgres-configmap.yaml
-kubectl apply -f k8s/03-postgres-pv-pvc.yaml
-kubectl apply -f k8s/04-postgres-service.yaml
-kubectl apply -f k8s/03-postgres-statefulset.yaml
+# Check all resources
+kubectl get pods,svc,statefulset,deploy,hpa,pvc,configmap,secret
 
-# Wait for the DB to be Ready before the app starts hitting it
-kubectl rollout status statefulset/postgres --timeout=180s
-
-kubectl apply -f k8s/01-app-configmap.yaml
-kubectl apply -f k8s/02-app-deployment.yaml
-kubectl apply -f k8s/03-app-service.yaml
-kubectl apply -f k8s/04-app-hpa.yaml
-
-kubectl rollout status deployment/employee-api --timeout=180s
-```
-
-### 3.3 Verify
-
-```bash
-kubectl get pods,svc,statefulset,deploy,hpa,pvc
+# Expected output:
 # NAME                                READY   STATUS    RESTARTS   AGE
-# pod/employee-api-xxxxxxxxxx-aaaaa   1/1     Running   0          1m
-# pod/employee-api-xxxxxxxxxx-bbbbb   1/1     Running   0          1m
-# pod/postgres-0                      1/1     Running   0          2m
+# pod/employee-api-xxx-yyy            1/1     Running   0          2m
+# pod/employee-api-xxx-zzz            1/1     Running   0          2m
+# pod/employee-api-xxx-aaa            1/1     Running   0          2m
+# pod/employee-api-xxx-bbb            1/1     Running   0          2m
+# pod/postgres-0                      1/1     Running   0          3m
+
+# Check database has data
+kubectl exec -it postgres-0 -- psql -U employeeuser -d employeedb \
+  -c "SELECT COUNT(*) FROM employeedb.employee;"
+# Expected: count = 10
+
+# Check application logs
+kubectl logs -l app=employee-api --tail=50
 ```
 
 ---
 
-## 4 — Hit the API
+## 6️⃣ Access the API
+
+### **Using Ingress External IP:**
 
 ```bash
-# Minikube convenience helper:
-minikube service employee-api --url
-#  -> http://192.168.49.2:30080
+# The employee-api service uses ClusterIP (internal-only access)
+# Use Ingress external ip to access teh applicaton from local machine
+kubectl port-forward svc/employee-api 8080:8080
 
-curl http://$(minikube ip):30080/                        # service banner + total count
-curl http://$(minikube ip):30080/getEmployee/1
-curl http://$(minikube ip):30080/getEmployee/15
-curl -i http://$(minikube ip):30080/getEmployee/999      # 404 from GlobalExceptionHandler
+# In another terminal, export API URL
+export API_URL=http:/<Ingress-External-IP>/
+
+# Verify API is accessible
+curl $API_URL/
 ```
 
-Sample response:
+### **Test Endpoints:**
 
+```bash
+# Service info
+curl $API_URL/
+
+# Get all employees
+curl $API_URL/employees
+
+# Get specific employee
+curl $API_URL/getEmployee/1
+
+# Count employees
+curl $API_URL/getEmployee/count
+
+# Test 404 error handling
+curl -i $API_URL/getEmployee/999
+```
+
+---
+
+## Complete API Reference
+
+### **CRUD Operations**
+
+#### **1. CREATE - Add New Employee**
+
+```bash
+curl -X POST $API_URL/employee \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "John Doe",
+    "email": "john.doe@nagp.com",
+    "gender": "Male",
+    "designation": "Cloud Architect"
+  }'
+```
+
+**Response (201 Created):**
+```json
+{
+  "employeeId": 11,
+  "name": "John Doe",
+  "email": "john.doe@nagp.com",
+  "gender": "Male",
+  "designation": "Cloud Architect"
+}
+```
+
+**Validation Rules:**
+- `name`: Required, only letters and spaces (no special characters or numbers)
+- `email`: Must be valid email format
+- `gender`: Optional, max 10 characters
+- `designation`: Optional, max 100 characters
+
+---
+
+#### **2. READ - Get Employee(s)**
+
+**Get Single Employee:**
+```bash
+curl $API_URL/getEmployee/1
+```
+
+**Response (200 OK):**
 ```json
 {
   "employeeId": 1,
@@ -242,166 +255,210 @@ Sample response:
 }
 ```
 
----
-
-## 5 — Demonstrate the required Kubernetes capabilities
-
-### 5.1 Rolling update (zero downtime)
-
-Bump the image tag (after pushing `:v2`) **or** force a rollout to prove the
-strategy works without a new image:
-
+**Get All Employees:**
 ```bash
-# Option A: real new image
-kubectl set image deployment/employee-api employee-api=<dockerhub-user>/nagp-employee-api:v2
-
-# Option B: force restart with the same image
-kubectl rollout restart deployment/employee-api
-
-kubectl rollout status deployment/employee-api
-kubectl rollout history deployment/employee-api
+curl $API_URL/employees
 ```
 
-While the rollout runs, in another terminal:
-
-```bash
-watch -n1 kubectl get pods -l app=employee-api
-# you will see new pods come up (Ready) before old ones are killed
-# because maxSurge=1 / maxUnavailable=0
-
-# And the API never returns errors:
-while true; do curl -s -o /dev/null -w "%{http_code}\n" http://$(minikube ip):30080/getEmployee/1; sleep 0.2; done
+**Response (200 OK):**
+```json
+[
+  {
+    "employeeId": 1,
+    "name": "Aarav Sharma",
+    "email": "aarav.sharma@nagp.com",
+    "gender": "Male",
+    "designation": "Software Engineer"
+  },
+  ...
+]
 ```
 
-Roll back if needed:
-
+**Get Employee Count:**
 ```bash
-kubectl rollout undo deployment/employee-api
+curl $API_URL/getEmployee/count
 ```
 
-### 5.2 Self-healing
-
-```bash
-# Kill an app pod -- ReplicaSet recreates it within seconds
-kubectl get pods -l app=employee-api
-kubectl delete pod <one-of-the-employee-api-pods>
-kubectl get pods -l app=employee-api -w
-
-# Kill the database pod -- StatefulSet recreates it; data survives via PVC
-kubectl delete pod postgres-0
-kubectl get pods -l app=postgres -w
-
-# Verify probes are wired up
-kubectl describe pod -l app=employee-api | grep -E "Liveness|Readiness|Startup"
-# Liveness:  http-get http://:http/actuator/health/liveness ...
-# Readiness: http-get http://:http/actuator/health/readiness ...
-# Startup:   http-get http://:http/actuator/health ...
-```
-
-### 5.3 Horizontal Pod Autoscaler
-
-Make sure metrics are flowing first:
-
-```bash
-kubectl top pods             # should print CPU/Memory; if "metrics not available", wait 30s
-kubectl get hpa employee-api-hpa
-```
-
-Generate load from inside the cluster:
-
-```bash
-kubectl run -it --rm load-gen --image=busybox:1.36 --restart=Never -- /bin/sh -c \
-  'while true; do wget -q -O- http://employee-api/getEmployee/1 >/dev/null; done'
-```
-
-In another terminal watch it scale:
-
-```bash
-kubectl get hpa employee-api-hpa -w
-# NAME              REFERENCE                 TARGETS         MINPODS  MAXPODS  REPLICAS
-# employee-api-hpa  Deployment/employee-api   65%/50%, ...    2        6        2  -> 4 -> 6
-kubectl get pods -l app=employee-api
-```
-
-Stop the load-generator (Ctrl-C); after the 120 s stabilization window the HPA
-scales back down to 2.
-
-### 5.4 Database persistence (data survives pod deletion)
-
-```bash
-# Insert a sentinel row
-kubectl exec -it postgres-0 -- psql -U employeeuser -d employeedb -c \
-  "INSERT INTO employee(name,email,gender,designation) VALUES('Test User','test@nagp.com','Male','QA');"
-
-kubectl exec -it postgres-0 -- psql -U employeeuser -d employeedb -c \
-  "SELECT count(*) FROM employee;"  # 21
-
-# Delete the pod
-kubectl delete pod postgres-0
-kubectl rollout status statefulset/postgres
-
-# Re-check -- the sentinel row is still there because PVC was reattached
-kubectl exec -it postgres-0 -- psql -U employeeuser -d employeedb -c \
-  "SELECT count(*) FROM employee;"  # still 21
-```
-
-### 5.5 Database is internal only
-
-```bash
-kubectl get svc postgres                # TYPE=ClusterIP, no NodePort/LoadBalancer
-kubectl run -it --rm netcheck --image=busybox:1.36 --restart=Never -- \
-  sh -c 'wget -qO- --timeout=2 postgres:5432; echo $?'
-# Resolves inside the cluster ✅
-
-# From outside the cluster, port 5432 is not reachable ✅
+**Response:**
+```json
+{
+  "totalEmployees": 10
+}
 ```
 
 ---
 
-## 6 — Cleanup
+#### **3. UPDATE - Modify Employee**
 
 ```bash
-kubectl delete -f k8s/
-# The PV is `Retain`, so to wipe the data dir on Minikube:
-minikube ssh -- sudo rm -rf /mnt/data/postgres
+curl -X PUT $API_URL/employee/1 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Aarav Sharma Updated",
+    "email": "aarav.updated@nagp.com",
+    "gender": "Male",
+    "designation": "Senior Software Engineer"
+  }'
+```
+
+**Response (200 OK):**
+```json
+{
+  "employeeId": 1,
+  "name": "Aarav Sharma Updated",
+  "email": "aarav.updated@nagp.com",
+  "gender": "Male",
+  "designation": "Senior Software Engineer"
+}
 ```
 
 ---
 
-## Best-practice notes baked in
+#### **4. DELETE - Remove Employee**
 
-| Concern                | Where it's handled                                                 |
-| ---------------------- | ------------------------------------------------------------------ |
-| Connection pooling     | `spring.datasource.hikari.*` in `application.properties` (HikariCP) |
-| Config separation      | DB host/port/db in `06-app-configmap.yaml`; credentials in `01-postgres-secret.yaml`; consumed via `envFrom` + `secretKeyRef` |
-| Rolling updates        | `strategy.rollingUpdate` (`maxSurge:1`, `maxUnavailable:0`) in `07-app-deployment.yaml` |
-| External access (API)  | `Service type: NodePort` on port 30080 in `08-app-service.yaml`     |
-| Self-healing           | startup/readiness/liveness probes hitting Actuator endpoints; ReplicaSet + StatefulSet controllers |
-| HPA                    | `09-app-hpa.yaml` (CPU 50%, mem 80%, 2..6 replicas)                |
-| DB persistence         | `PersistentVolume` + `PersistentVolumeClaim` mounted at `/var/lib/postgresql/data` |
-| DB cluster-internal    | `Service type: ClusterIP` (no NodePort/LoadBalancer)               |
-| DB auto-recover        | `StatefulSet` with `replicas: 1` + PVC reattach on pod recreation  |
-| Validation             | `@Pattern("^[A-Za-z ]+$")` on `name`, DB CHECK constraint mirrors it |
-| Schema management      | `ddl-auto=validate` + DB-side `init.sql` (no surprise schema rewrites) |
-| Container security     | Non-root `spring` user inside the image                            |
-| Container JVM tuning   | `-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0`               |
+```bash
+curl -X DELETE $API_URL/employee/1
+```
+
+**Response (200 OK):**
+```json
+{
+  "message": "Employee deleted successfully",
+  "id": "1"
+}
+```
 
 ---
 
-## API summary
+### **Health & Monitoring Endpoints**
 
-| Method | Path                    | Description                              | Status |
-| ------ | ----------------------- | ---------------------------------------- | ------ |
-| GET    | `/`                     | Service banner + total employee count    | 200    |
-| GET    | `/getEmployee/{id}`     | Single employee by id                    | 200 / 404 / 400 |
-| GET    | `/getEmployee/count`    | Total employee count                     | 200    |
-| GET    | `/actuator/health`      | Aggregate health (used by `startupProbe`) | 200 / 503 |
-| GET    | `/actuator/health/liveness`  | Liveness probe target                | 200 / 503 |
-| GET    | `/actuator/health/readiness` | Readiness probe target               | 200 / 503 |
-| GET    | `/actuator/metrics`     | Spring Boot metrics                      | 200    |
+```bash
+# Service banner
+curl $API_URL/
 
+# Startup probe (used during pod initialization)
+curl $API_URL/actuator/health
 
+# Liveness probe (Kubernetes restarts if fails)
+curl $API_URL/actuator/health/liveness
 
+# Readiness probe (Kubernetes removes from service if fails)
+curl $API_URL/actuator/health/readiness
 
+# Metrics
+curl $API_URL/actuator/metrics
+```
 
+---
 
+### **Error Handling Examples**
+
+**404 Not Found:**
+```bash
+curl -i $API_URL/getEmployee/999
+```
+```json
+{
+  "status": 404,
+  "error": "Not Found",
+  "message": "Employee with id 999 not found"
+}
+```
+
+---
+
+## FinOps: Resource Optimization
+
+See attached `FinOpsPlan.docx` with the assignment for detailed cost analysis and optimization strategies.
+
+---
+
+## Cleanup
+
+```bash
+# Delete all Kubernetes resources
+kubectl delete -f k8s/app/
+kubectl delete -f k8s/db/
+
+# Delete GKE cluster (to avoid charges)
+gcloud container clusters delete employee-cluster --zone=us-central1-a
+```
+
+---
+
+## Best Practices Implemented
+
+| Practice | Implementation | File/Location |
+|----------|----------------|---------------|
+| **Connection Pooling** | HikariCP (max 10 connections) | `application.properties` |
+| **Config Separation** | ConfigMap + Secret | `k8s/app/01-app-configmap.yaml`, `k8s/db/01-postgres-secret.yaml` |
+| **Rolling Updates** | maxSurge:1, maxUnavailable:0 | `k8s/app/02-app-deployment.yaml` |
+| **Health Checks** | Startup/Liveness/Readiness probes | Spring Boot Actuator endpoints |
+| **Auto-Scaling** | HPA on CPU/Memory | `k8s/app/04-app-hpa.yaml` |
+| **Data Persistence** | StatefulSet + PVC | `k8s/db/03-postgres-statefulset.yaml` |
+| **Security** | ClusterIP services, secrets, internal-only access | Service manifests, Dockerfile |
+| **Resource Limits** | Requests/Limits on all containers | All deployment/statefulset files |
+| **Schema Management** | ddl-auto=validate + init.sql | `application.properties`, `k8s/db/02-postgres-configmap.yaml` |
+| **Error Handling** | GlobalExceptionHandler with clean JSON errors | `GlobalExceptionHandler.java` |
+| **Validation** | @Valid, @Pattern, @Email annotations | `Employee.java`, `EmployeeController.java` |
+| **Observability** | Actuator metrics + health endpoints | Spring Boot Actuator |
+| **Network Isolation** | ClusterIP services for internal communication | `k8s/app/03-app-service.yaml`, `k8s/db/04-postgres-service.yaml` |
+
+---
+
+## Technology Stack
+
+**Backend:**
+- Java 17
+- Spring Boot 4.1.0
+- Spring Data JPA (Hibernate 7.4.1)
+- Spring Boot Actuator
+- Jakarta Validation
+- HikariCP Connection Pool
+
+**Database:**
+- PostgreSQL 16 (Alpine)
+- Custom schema: `employeedb`
+
+**Infrastructure:**
+- Kubernetes (GKE)
+- Docker (multi-stage builds)
+- Google Cloud Platform (production)
+
+**Build & Deploy:**
+- Gradle 8.10+
+- Docker Hub (image registry)
+- kubectl (Kubernetes CLI)
+
+---
+
+## API Endpoint Summary
+
+| Method | Endpoint | Description | Status Codes |
+|--------|----------|-------------|--------------|
+| GET | `/` | Service info + employee count | 200 |
+| GET | `/employees` | List all employees | 200 |
+| GET | `/getEmployee/{id}` | Get employee by ID | 200, 404, 400 |
+| GET | `/getEmployee/count` | Total employee count | 200 |
+| POST | `/employee` | Create new employee | 201, 400 |
+| PUT | `/employee/{id}` | Update employee | 200, 404, 400 |
+| DELETE | `/employee/{id}` | Delete employee | 200, 404 |
+| GET | `/actuator/health` | Overall health (startup probe) | 200, 503 |
+| GET | `/actuator/health/liveness` | Liveness check | 200, 503 |
+| GET | `/actuator/health/readiness` | Readiness check | 200, 503 |
+| GET | `/actuator/metrics` | Application metrics | 200 |
+
+---
+
+## Contributors
+
+**Developer:** Shubham Vijay  
+**Docker Hub:** `shubham115/myapp`  
+
+---
+
+## License
+
+This project is part of NAGP assignment coursework.
+
+---

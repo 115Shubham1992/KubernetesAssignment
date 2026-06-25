@@ -7,3 +7,25 @@ metadata:
     tier: database
 data:
   POSTGRES_DB: employeedb
+  init.sql: |
+    CREATE TABLE IF NOT EXISTS employee (
+        employee_id  BIGSERIAL    PRIMARY KEY,
+        name         VARCHAR(100) NOT NULL,
+        email        VARCHAR(150),
+        gender       VARCHAR(10),
+        designation  VARCHAR(100)
+    );
+
+    SELECT setval(pg_get_serial_sequence('employee', 'employee_id'), 1, false);
+
+    INSERT INTO employee (name, email, gender, designation) VALUES
+        ('Aarav Sharma',     'aarav.sharma@nagp.com',     'Male',   'Software Engineer'),
+        ('Priya Verma',      'priya.verma@nagp.com',      'Female', 'Senior Software Engineer'),
+        ('Rohan Mehta',      'rohan.mehta@nagp.com',      'Male',   'Tech Lead'),
+        ('Isha Gupta',       'isha.gupta@nagp.com',       'Female', 'QA Engineer'),
+        ('Vikram Singh',     'vikram.singh@nagp.com',     'Male',   'DevOps Engineer'),
+        ('Neha Kapoor',      'neha.kapoor@nagp.com',      'Female', 'Product Manager'),
+        ('Arjun Nair',       'arjun.nair@nagp.com',       'Male',   'Software Engineer'),
+        ('Kavya Iyer',       'kavya.iyer@nagp.com',       'Female', 'Data Engineer'),
+        ('Karan Malhotra',   'karan.malhotra@nagp.com',   'Male',   'Solution Architect'),
+        ('Ananya Reddy',     'ananya.reddy@nagp.com',     'Female', 'UX Designer');

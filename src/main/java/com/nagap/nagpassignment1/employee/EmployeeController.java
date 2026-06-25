@@ -29,7 +29,7 @@ public class EmployeeController {
     @GetMapping("/")
     public Map<String, Object> index() {
         Map<String, Object> info = new HashMap<>();
-        info.put("application", "NagpAssignment1 - Employee Service API");
+        info.put("application", "KubernetesAssignment - Employee Service API");
         info.put("totalEmployees", employeeService.countEmployees());
         return info;
     }
